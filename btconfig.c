@@ -49,7 +49,7 @@
 #include <bluetooth/hci.h>
 #include <bluetooth/hci_lib.h>
 
-//#include "compat/getline.h"
+#include "compat/getline.h"
 #include "btconfig.h"
 #include "masterblaster.h"
 
@@ -1886,10 +1886,464 @@ static void cmd_cwrx(int dev_id, int argc, char **argv){
 
 	hci_close_dev(dd);
 }
+
+static const char *cmdline_help =
+	"\n<BTConfig command v.1.2>"
+	"\n1. Usage for TX and Con TX:"
+	"\n btconfig cmdline [TestMode|DataPattern|PacketType|DataLen|HopMode|TxFreq|Power|RxFreq"
+	"\n [TestMode]"
+	"\n		MB_NO_TEST : stop to transmit"
+	"\n		MB_RX_TEST : reserve feature"
+	"\n		MB_TX_TEST : TX mode"
+	"\n		MB_CONT_RX_TEST : reserve feature"
+	"\n		MB_CONT_TX_TEST : continuous TX"
+	"\n		MB_LE_RX_TEST : reserve feature"
+	"\n		MB_LE_TX_TEST : LE TX mode"
+	"\n [DataPattern]"
+	"\n		0 : eBRM_TestMode_Pause"
+	"\n		1 : eBRM_TestMode_TX_0"
+	"\n		2 : eBRM_TestMode_TX_1"
+	"\n		3 : eBRM_TestMode_TX_1010"
+	"\n		4 : eBRM_TestMode_TX_PRBS"
+	"\n		5 : eBRM_TestMode_Loop_ACL"
+	"\n		6 : eBRM_TestMode_Loop_SCO"
+	"\n		7 : eBRM_TestMode_Loop_ACL_No_Whitening"
+	"\n		8 : eBRM_TestMode_Loop_SCO_No_Whitening"
+	"\n		9 : eBRM_TestMode_TX_11110000"
+	//"\n		10: eBRM_TestMode_Rx"	
+	//"\n		255 : eBRM_TestMode_Exit"	
+	"\n [PacketType] DM1,DH1,DM3,DH3,DM5,DM5,2-DH1,2-DH3,2-DH5,3-DH1,3-DH3,3-DH5"
+	"\n [DataLen] length of data"
+	"\n [HopMode]"
+	"\n 	0 => DISABLE"
+	"\n 	1 => ENABLE"
+	"\n 	fixed to 0 for Continuous TX(1 MHz tone)"	
+	"\n [TxFreq] 0~78(0=2402 MHz, 39=2441MHz, 78=2480MHz)"
+	"\n [Power] 1 ~ 8"
+	"\n		1 : -20 dbm"
+	"\n		2 : -16 dbm"
+	"\n		3 : -12 dbm"
+	"\n		4 : -8 dbm"
+	"\n		5 : -4 dbm"
+	"\n		6 : 0 dbm"
+	"\n		7 : 4 dbm"
+	"\n		8 : 8 dbm"	
+	"\n [RxFreq] 0 ~ 78 (0=2402 MHz, 39=2441MHz, 78=2480MHz)"
+	"\nExample:"
+	"\tbtconfig cmdline MB_TX_TEST 4 DM1 100 0 39 0 39\t"
+	"\n		TX Mode|DataPattern = PRBS|DM1|length=100 bytes|Hop OFF|TX ch=39|power=-20dbm|RX ch=39"	
+	"\tbtconfig cmdline MB_CONT_TX_TEST 3 DM1 100 0 39 8 39\t"	
+	"\n		CONT TX Mode|DataPattern=1010|DM1|length=100bytes|Cont TX ON|TX ch=39|power=8dbm|RX ch=39"
+	"\n\n2. Usage for LE TX:"
+	"\n btconfig cmdline [TestMode|DataPattern|DataLen|TxFreq|"
+	"\n [TestMode]"
+	"\n		MB_LE_TX_TEST : LE TX mode"	
+	"\n [DataPattern] data pattern from 0 to 7"	
+	"\n 	0 => PRBS9"
+	"\n 	1 => 11110000"	
+	"\n 	2 => 10101010"	
+	"\n 	3 => PRBS15"	
+	"\n 	4 => 11111111"	
+	"\n 	5 => 00000000"	
+	"\n 	6 => 00001111"	
+	"\n 	7 => 01010101"		
+	"\n [DataLen] 0 to 37 bytes"		
+	"\n [TxFreq] 0 ~ 39"
+	"\nExample:"	
+	"\n btconfig cmdline MB_LE_TX_TEST 0 30 20"
+	"\n		LE TX mode|DataPattern=PRBS9|length=30bytes|TX ch=20"	
+	"\n\n3. Usage for STOP/INITIAL TX:"
+	"\n btconfig cmdline [TestMode]"
+	"\nExample:"
+	"\tbtconfig cmdline MB_NO_TEST\t";
+
+//add by Austin for automatic manufacture tool
+static void cmdline(int dev_id, int argc, char **argv){
+	int dd,iRet,address,width,value,mask;
+	bdaddr_t bdaddr;
+	tBRM_Control_packet MasterBlaster;
+	UCHAR	SkipRxSlot; 	
+	UCHAR buf[HCI_MAX_EVENT_SIZE];
+	BOOL TestEnabled = 0,Ok = TRUE;
+	UINT8 setContTxType;
+	tBtHostInterest	HostInt;
+	fd_set master, read_fds;
+    struct hci_filter flt;
+    struct hci_dev_info di;
+    struct timeval timeout;
+	char BdAddr[18];
+
+	printf("\nrunning command line");
+	if(argc < 2){
+		printf("\n%s\n",cmdline_help);	
+		return;
+	}
+	
+	if (dev_id < 0)
+		dev_id = hci_get_route(NULL);
+
+	dd = hci_open_dev(dev_id);
+	if (dd < 0) {
+		perror("\nERROR: Can not open HCI device");
+		return;
+	}
+	memset(&buf,0,HCI_MAX_EVENT_SIZE);
+	iRet = writeHciCommand(dd, OGF_INFO_PARAM, OCF_READ_BD_ADDR, 0, buf);	
+	if (buf[6] != 0) {
+		printf("\nread bdaddr command failed due to reason 0x%X",buf[6]);
+		hci_close_dev(dd);
+		return;
+	}else{
+		printf("\nread bdaddr command successfully");		
+	}
+	
+	int i,j;
+	char bda[18];
+	for (i=iRet-1,j=0;i>7;i--,j+=3) {
+		sprintf(&bda[j],"%X",((buf[i]>>4)&0xFF));
+		sprintf(&bda[j+1],"%X",(buf[i]&0x0F));
+		sprintf(&bda[j+2],":");
+	}
+	sprintf(&bda[15],"%X",((buf[7]>>4)&0xFF));
+	sprintf(&bda[16],"%X",(buf[7]&0x0F));
+	bda[18] ='\0';
+	str2ba(bda,&bdaddr);
+	printf("\nBDAddr = %s",bda);
+	
+	InitMasterBlaster(&MasterBlaster, &bdaddr, &SkipRxSlot);
+#ifndef DUMP_DEBUG
+	Ok = ReadHostInterest(dd,&HostInt);	
+	if(Ok) {
+		if (HostInt.TpcTableAddr && (HostInt.Version >= 0x0100)) {	
+         		Ok = ReadMemoryBlock(dd, HostInt.TpcTableAddr, (UCHAR *)&TpcTable, sizeof(TpcTable));
+	         	MasterBlaster.testCtrl.Power = TpcTable.NumOfEntries - 1;
+      		}
+   	}
+   	if(!Ok) {
+      		printf ("\nCould not load TPC table.");
+		sleep (2);
+      		Ok = TRUE;
+   	}
+#endif
+
+	FD_ZERO(&master);
+	FD_ZERO(&read_fds);
+	FD_SET(0, &master);
+	
+	//======================
+	//disable Sleep Mode
+	//======================
+    memset(&buf,0,sizeof(buf));
+    buf[0] = 0;		//disable Sleep mode
+    iRet = writeHciCommand(dd,OGF_VENDOR_CMD,OCF_SLEEP_MODE,1,buf);
+    if(buf[6] != 0) {
+        printf("\nError: Sleep mode failed due to reason 0x%X",buf[6]);
+    }else{
+		printf("\nDisable Sleep mode successfully");
+	}	
+
+	//======================
+	//Enable TX Mode
+	//======================
+	if (strcmp("MB_TX_TEST", argv[1]) == 0){
+		if(argc < 9){
+			printf("\n%s\n",cmdline_help);	
+			return;
+		}
+		printf("\nEnable TX Mode\n");
+		
+		//==================================
+		// check it is under test mode
+		//==================================
+		Ok = Dut(dd);
+		if (!Ok) {
+			printf("\nERROR ---> Could not enter DUT mode\n");
+		}
+			
+		memset(&buf,0,HCI_MAX_EVENT_SIZE);	
+
+		buf[0] = atoi(argv[2]);		//Data Pattern
+		if (strcmp("DM1", argv[3]) == 0)		//PacketType
+			buf[1] = 0x03;
+		else if (strcmp("DH1", argv[3]) == 0)	
+			buf[1] = 0x04;
+		else if (strcmp("DM3", argv[3]) == 0)	
+			buf[1] = 0x0A;
+		else if (strcmp("DH3", argv[3]) == 0)	
+			buf[1] = 0x0B;
+		else if (strcmp("DM5", argv[3]) == 0)	
+			buf[1] = 0x0E;
+		else if (strcmp("DH5", argv[3]) == 0)	
+			buf[1] = 0x0F;
+		else if (strcmp("2-DH1", argv[3]) == 0)	
+			buf[1] = 0x24;	
+		else if (strcmp("2-DH3", argv[3]) == 0)	
+			buf[1] = 0x2A;			
+		else if (strcmp("2-DH5", argv[3]) == 0)	
+			buf[1] = 0x2E;			
+		else if (strcmp("3-DH1", argv[3]) == 0)	
+			buf[1] = 0x28;	
+		else if (strcmp("3-DH3", argv[3]) == 0)	
+			buf[1] = 0x2B;			
+		else if (strcmp("3-DH5", argv[3]) == 0)	
+			buf[1] = 0x2F;		
+		buf[2] = (atoi(argv[4]) & 0xFF);		//DataLen
+		buf[3] = (atoi(argv[4])>>8 & 0xFF);		//DataLen
+		buf[4] = atoi(argv[5]);		//HopMode
+		buf[5] = atoi(argv[6]);		//TxFreq
+		buf[6] = atoi(argv[7]);		//Power
+		buf[7] = atoi(argv[8]);		//RxFreq		
+		buf[8] = MasterBlaster.bdaddr[0]; 
+		buf[9] = MasterBlaster.bdaddr[1]; 
+		buf[10] = MasterBlaster.bdaddr[2]; 
+		buf[11] = MasterBlaster.bdaddr[3]; 
+		buf[12] = MasterBlaster.bdaddr[4]; 
+		buf[13] = MasterBlaster.bdaddr[5]; 
+		buf[14] = SkipRxSlot;
+
+		ba2str((const bdaddr_t *)MasterBlaster.bdaddr, BdAddr); 	
+		
+		if (strcmp("0", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Pause |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("1", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=all 0 |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("2", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=all 1 |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("3", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=1010 |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("4", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=PRBS |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("5", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Loop_ACL |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("6", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Loop_SCO |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("7", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Loop_ACL_No_Whitening |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("8", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Loop_SCO_No_Whitening |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("9", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=11110000 |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+			
+		iRet = writeHciCommand(dd, OGF_VENDOR_CMD, OCF_TX_TESTER, 15, buf);	
+		if (buf[6] != 0) {
+			printf("\nTx Tester command failed due to reason 0x%X",buf[6]);
+			printf("\nERROR --> Could not enable master blaster mode");
+			TestEnabled = MB_NO_TEST;
+			Ok = 0;
+		} else {
+			printf("\ntx test is in progress. Press type 'btconfig cmdline MB_NO_TEST' to stop the test");
+			TestEnabled = MB_TX_TEST;
+		}
+	}
+	//===========================
+	//Enable Continuous TX Mode
+	//===========================	
+	else if (strcmp("MB_CONT_TX_TEST", argv[1]) == 0){
+		if(argc < 9){
+			printf("\n%s\n",cmdline_help);	
+			return;
+		}	
+		printf("\nEnable Continuous TX Mode");
+		
+		Ok = Dut(dd);
+		if (!Ok) 
+			printf("\nERROR ---> Could not enter DUT mode");
+
+		/* Enable master blaster mode */
+		if (CW_Single_Tone == MasterBlaster.ContTxType)
+			setContTxType = Cont_Tx_Raw_1MHz;
+		else
+			setContTxType = MasterBlaster.ContTxType;
+					
+		memset(&buf, 0, HCI_MAX_EVENT_SIZE);
+		buf[0] = atoi(argv[2]);		//Data Pattern
+		if (strcmp("DM1", argv[3]) == 0)		//PacketType
+			buf[1] = 0x03;
+		else if (strcmp("DH1", argv[3]) == 0)	
+			buf[1] = 0x04;
+		else if (strcmp("DM3", argv[3]) == 0)	
+			buf[1] = 0x0A;
+		else if (strcmp("DH3", argv[3]) == 0)	
+			buf[1] = 0x0B;
+		else if (strcmp("DM5", argv[3]) == 0)	
+			buf[1] = 0x0E;
+		else if (strcmp("DH5", argv[3]) == 0)	
+			buf[1] = 0x0F;
+		else if (strcmp("2-DH1", argv[3]) == 0)	
+			buf[1] = 0x24;	
+		else if (strcmp("2-DH3", argv[3]) == 0)	
+			buf[1] = 0x2A;			
+		else if (strcmp("2-DH5", argv[3]) == 0)	
+			buf[1] = 0x2E;			
+		else if (strcmp("3-DH1", argv[3]) == 0)	
+			buf[1] = 0x28;	
+		else if (strcmp("3-DH3", argv[3]) == 0)	
+			buf[1] = 0x2B;			
+		else if (strcmp("3-DH5", argv[3]) == 0)	
+			buf[1] = 0x2F;		
+		buf[2] = (atoi(argv[4]) & 0xFF);		//DataLen
+		buf[3] = (atoi(argv[4])>>8 & 0xFF);		//DataLen
+		buf[4] = atoi(argv[5]);		//Continuous TX which is fixed to "Cont_Tx_Raw_1MHz"
+		buf[5] = atoi(argv[6]);		//TxFreq
+		buf[6] = atoi(argv[7]);		//Power
+		buf[7] = atoi(argv[8]);		//RxFreq		
+		buf[8] = MasterBlaster.bdaddr[0]; 
+		buf[9] = MasterBlaster.bdaddr[1]; 
+		buf[10] = MasterBlaster.bdaddr[2]; 
+		buf[11] = MasterBlaster.bdaddr[3]; 
+		buf[12] = MasterBlaster.bdaddr[4]; 
+		buf[13] = MasterBlaster.bdaddr[5]; 
+		ba2str((const bdaddr_t *)MasterBlaster.bdaddr, BdAddr); 	
+	
+		if (strcmp("0", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Pause |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("1", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=all 0 |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("2", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=all 1 |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("3", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=1010 |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("4", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=PRBS |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("5", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Loop_ACL |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("6", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Loop_SCO |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("7", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Loop_ACL_No_Whitening |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("8", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=Loop_SCO_No_Whitening |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		if (strcmp("9", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=11110000 |PacketType=%s | DataLen=%d | HopMode=%d | TxFreq=%d | Power level=%d | RxFreq=%d | BdAddr=0x%s", argv[1], argv[3], atoi(argv[4]), buf[4], buf[5], buf[6], buf[7], BdAddr);	
+		
+		iRet = writeHciCommand(dd, OGF_VENDOR_CMD, OCF_CONT_TX_TESTER, 14, buf);	
+		if(buf[6] != 0){
+			printf("\nContinious Tx Tester command failed due to reason 0x%X",buf[6]);
+			Ok = FALSE;
+		} else
+			Ok = TRUE;
+        memset(&buf,0,HCI_MAX_EVENT_SIZE);
+       	address = 0x00022914;
+		value = 0x00200000;
+		mask = 0x00200000;
+		width = 4;
+		buf[0] = (address & 0xFF);
+		buf[1] = ((address >>8) & 0xFF);
+		buf[2] = ((address>>16) & 0xFF);
+		buf[3] = ((address>>24) & 0xFF);
+		buf[4] = width;  //Memory width
+		buf[5] = (value & 0xFF);
+		buf[6] = ((value >> 8) & 0xFF);
+		buf[7] = ((value >> 16) & 0xFF);
+		buf[8] = ((value >> 24) & 0xFF);
+		buf[9] = (mask & 0xFF);
+		buf[10] = ((mask >>8) & 0xFF);
+		buf[11] = ((mask>>16) & 0xFF);
+		buf[12] = ((mask>>24) & 0xFF);
+		iRet = writeHciCommand(dd, OGF_VENDOR_CMD, OCF_WRITE_MEMORY, 13, buf);	
+		if(buf[6] != 0){
+			printf("\nWrite memory address failed due to reason 0x%X",buf[6]);
+			Ok = FALSE;
+		} else 
+			Ok = TRUE;
+		TestEnabled = MB_CONT_TX_TEST;
+		if (Ok) {
+			printf("\nContinuous Test is in progress. Press type 'btconfig cmdline MB_NO_TEST' to stop the test");
+		} else {
+			printf("\nERROR ---> Could not enable master blaster mode");
+			TestEnabled = MB_NO_TEST;
+		}
+	}
+	//======================
+	//Enable LE TX Mode
+	//======================	
+	else if (strcmp("MB_LE_TX_TEST", argv[1]) == 0){
+		if(argc < 5){
+			printf("\n%s\n",cmdline_help);	
+			return;
+		}	
+		printf("\nEnable LE TX Mode");
+
+		buf[0] = atoi(argv[2]);		//Data Pattern
+		buf[2] = atoi(argv[3]);		//Data Length
+		buf[5] = atoi(argv[4]);		//TX Freq		
+			
+		if (strcmp("0", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=PRBS9 | DataLen=%s | TxFreq=%s", argv[1], argv[3], argv[4]);
+		else if (strcmp("1", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=11110000 | DataLen=%s | TxFreq=%s", argv[1], argv[3], argv[4]);
+		else if (strcmp("2", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=10101010 | DataLen=%s | TxFreq=%s", argv[1], argv[3], argv[4]);
+		else if (strcmp("3", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=PRBS15 | DataLen=%s | TxFreq=%s", argv[1], argv[3], argv[4]);
+		else if (strcmp("4", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=11111111 | DataLen=%s | TxFreq=%s", argv[1], argv[3], argv[4]);
+		else if (strcmp("5", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=00000000 | DataLen=%s | TxFreq=%s", argv[1], argv[3], argv[4]);
+		else if (strcmp("6", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=00001111 | DataLen=%s | TxFreq=%s", argv[1], argv[3], argv[4]);
+		else if (strcmp("7", argv[2]) == 0)
+			printf("\nTestMode=%s | DataPattern=01010101 | DataLen=%s | TxFreq=%s", argv[1], argv[3], argv[4]);
+			
+		//BOOL SU_LETxTest(int dev_id, UCHAR channel, UCHAR length, UCHAR payload);
+		Ok = SU_LETxTest(dd, buf[5], buf[2], buf[0]);		
+		
+		if (Ok) {
+			printf("\nLE Test is in progress. Press type 'btconfig cmdline MB_NO_TEST' to stop the test");
+			TestEnabled = MB_LE_TX_TEST;	
+		} else {
+			printf("\nERROR ---> Could not enable master blaster mode");
+			TestEnabled = MB_NO_TEST;
+		}		
+	}
+	//=========================
+	//Stop to transmit package
+	//=========================	
+	else if (strcmp("MB_NO_TEST", argv[1]) == 0){
+		if(argc > 2){
+			printf("\n%s\n",cmdline_help);	
+			return;
+		}	
+		printf("\nStop to transmit package");
+		
+		//================================================
+		//set BT to Sleep mode which is default setting
+		//================================================
+		memset(&buf,0,HCI_MAX_EVENT_SIZE);	
+		buf[0] = 1;
+		iRet = writeHciCommand(dd,OGF_VENDOR_CMD,OCF_SLEEP_MODE,1,buf);
+		if(buf[6] != 0) {
+				printf("\nError: Sleep mode failed due to reason 0x%X",buf[6]);
+		}else{
+			printf("\nEnable Sleep mode successfully");
+		}			
+		
+		//=================================================================
+		//send "HCI Reset" command to terminate the package transmission
+		//=================================================================
+		memset(&buf,0,sizeof(buf));
+		iRet = writeHciCommand(dd,OGF_HOST_CTL,OCF_RESET,0,buf);
+		if (buf[6] != 0) {
+			printf("\nError: HCI RESET failed due to reason 0x%X",buf[6]);
+			Ok = FALSE;
+		} else
+			Ok = TRUE;
+		if (!Ok) {
+			printf ("\nERROR ---> Could not stop test mode");
+		}				
+		TestEnabled = MB_NO_TEST;	
+	}else{
+		printf("\nWrong command");
+	}
+	
+	hci_close_dev(dd);
+	printf("\nDone\n");
+}
+	
 static const char *mb_help =
 	"Usage:\n"
 	"\n mb\n";
-
+	
 static void cmd_mb(int dev_id, int argc, char **argv){
 
 	int newfd, FieldNum,dd,iRet,need_raw, iDataSize, address,width,value,mask, fdmax, k, l;
@@ -2195,6 +2649,7 @@ static void cmd_mb(int dev_id, int argc, char **argv){
 			buf[12] = MasterBlaster.bdaddr[4]; 
 			buf[13] = MasterBlaster.bdaddr[5]; 
 			buf[14] = SkipRxSlot;
+			
 			iRet = writeHciCommand(dd, OGF_VENDOR_CMD, OCF_TX_TESTER, 15, buf);	
 			if (buf[6] != 0) {
 				printf("\nTx Tester command failed due to reason 0x%X\n",buf[6]);
@@ -4648,6 +5103,7 @@ static struct {
 	{ "tput-s", "[BD_Addr] [Judgment value] Logfile times data_size", cmd_tputs, "Throughput test - sender side"	},
 	{ "tput-r", "        ", cmd_tputr, "Throughput test - receiver side"	},
 	{ "btagent","<port number>", cmd_btagent, "BT Agent for IQFact" }, 
+	{ "cmdline","<port number>", cmdline, "command line for Enable TX test mode" }, 
 	{ NULL, NULL, NULL, NULL }
 };
 /*
