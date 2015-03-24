@@ -49,7 +49,6 @@
 #include <bluetooth/hci.h>
 #include <bluetooth/hci_lib.h>
 
-#include "compat/getline.h"
 #include "btconfig.h"
 #include "masterblaster.h"
 
