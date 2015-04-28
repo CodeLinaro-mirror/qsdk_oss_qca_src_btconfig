@@ -3,7 +3,7 @@
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions are met:
- *        * Redistributions of source code must retain the above copyright 
+ *        * Redistributions of source code must retain the above copyright
  *          notice, this list of conditions and the following disclaimer.
  *        * Redistributions in binary form must reproduce the above copyright
  *          notice, this list of conditions and the following disclaimer in the
@@ -60,6 +60,7 @@ static int Patch_Count = 0;
 static unsigned short DynMem_Count = 0;
 static int Total_tag_lenght = 0;
 static BOOL CtrlCBreak = FALSE;
+static BOOL print_debug = FALSE;
 bdaddr_t BdAddr;
 /* Function Declarations */
 static int LoadConfFile(const char *path, int basetag, int format);
@@ -86,6 +87,15 @@ static int read_otpRaw(int dev_id, int address, int length, UCHAR *data);
 static void dumpHex(UCHAR *buf, int length, int col);
 static void sig_term(int sig);
 static UCHAR LEMode = 0;
+static FILE* debug_log_filep;
+
+#define PRINTD(x...) \
+do { \
+	if(debug_log_filep) \
+		fprintf(debug_log_filep,x); \
+	if(print_debug) \
+		printf(x); \
+} while(0);
 
 static struct option main_options[] = {
 	{ "help",	0, 0, 'h' },
@@ -114,7 +124,7 @@ static int LoadConfFile(const char *path, int basetag, int format){
 }
 
 
-unsigned int uGetInputDataFormat(char **str, struct ST_PS_DATA_FORMAT *pstFormat) 
+unsigned int uGetInputDataFormat(char **str, struct ST_PS_DATA_FORMAT *pstFormat)
 {
 	char *pCharLine = *str;
 	if(pCharLine[0] != '[') {
@@ -401,7 +411,7 @@ static int ParseFiles(FILE *fpt, int basetag, int format){
 						stReadStatus.uLineCount = 0;
 						stReadStatus.uByteCount = 0;
 					}
-					else { 
+					else {
 					    stReadStatus.uCharCount = 0;
 					}
 					
@@ -411,7 +421,6 @@ static int ParseFiles(FILE *fpt, int basetag, int format){
 		            			return FALSE;
 					}
 		
-		         
 				}
 				break;
 				default:
@@ -620,7 +629,7 @@ static BOOL PSOperations(int dd, UCHAR Opcode, int Param1, UINT32 *out) {
 			break;
 
 		case PS_VERIFY_CRC:
-			//printf("PSOperations - PS_VERIFY_CRC:VALUE of CRC:%d\r\n",Param1); 
+			//printf("PSOperations - PS_VERIFY_CRC:VALUE of CRC:%d\r\n",Param1);
 			Length =0;
 			LoadPSHeader(buf,Opcode,Length,Param1);
 			iRet = writeHciCommand(dd, OGF_VENDOR_CMD, OCF_PS, PS_COMMAND_HEADER, buf);
@@ -658,7 +667,7 @@ static int GetDeviceType(int dd){
 	buf[0] = (FPGA_REGISTER & 0xFF);
 	buf[1] = ((FPGA_REGISTER >> 8) & 0xFF);
 	buf[2] = ((FPGA_REGISTER >> 16) & 0xFF);
-	buf[3] = ((FPGA_REGISTER >> 24) & 0xFF); 
+	buf[3] = ((FPGA_REGISTER >> 24) & 0xFF);
 	iRet = writeHciCommand(dd, OGF_VENDOR_CMD, OCF_READ_MEMORY,4, buf);
 	if(buf[6] != 0){
 		return FALSE;
@@ -672,7 +681,7 @@ static int GetDeviceType(int dd){
 }
 /* PS Operations */
 static int PSInit(int dd){
-	int i,Crc=0,DevType =0; 
+	int i,Crc=0,DevType =0;
    	BOOL BDADDR_Present = 0;	
 	BOOL File_Present = 0;
 	
@@ -896,10 +905,10 @@ static int MemBlkRead(int dd,UINT32 Address,UCHAR *pBuffer, UINT32 Length){
 	    	memcpy(pTemp,(pData+4),Size);
 		pTemp+=Size;
 	        IntCnt = Size;
-     		ByteLeft -= Size;
+		ByteLeft -= Size;
 	    	Address += Size;
 		free(pData);
-   	} 
+	}
   	return TRUE;
 }
 
@@ -1167,7 +1176,7 @@ static void cmd_psreset(int dev_id, int argc, char **argv){
 		printf("\nError: HCI RESET failed due to reason 0x%X\n",buf[6]);
 		return;
 	}
- 
+
     // Bttest work around for external 32k
 
 
@@ -1253,7 +1262,7 @@ static void cmd_psreset(int dev_id, int argc, char **argv){
 
     loop = 0;
     while ( loop < 10 ) {
-  
+
             loop++;
 
 	    address = 0x000200a8;
@@ -2349,7 +2358,7 @@ static void cmd_mb(int dev_id, int argc, char **argv){
 	bdaddr_t bdaddr;
 	tBRM_Control_packet MasterBlaster;
 	UCHAR	SkipRxSlot; 	
-	UCHAR buf[HCI_MAX_EVENT_SIZE];
+	UCHAR buf[HCI_MAX_ACL_SIZE];
 	char FieldAlias;
 	BOOL TestEnabled = 0,Ok = TRUE;
 	UINT8 setContTxType;
@@ -2361,6 +2370,7 @@ static void cmd_mb(int dev_id, int argc, char **argv){
     struct hci_filter flt;
     struct hci_dev_info di;
     struct timeval timeout;
+    int bytesRead=0;
 
 	if(argc > 1) {
 		printf("\n%s\n",mb_help);	
@@ -2435,7 +2445,7 @@ static void cmd_mb(int dev_id, int argc, char **argv){
 
         for(i = 0; i <= fdmax; i++) {
 	    if(FD_ISSET(i, &read_fds)) {
-	    	if (i==0) {	// input 
+	    	if (i==0) {	// input
 		    scanf("%s",buf);
 		    FieldAlias = (char)buf[0];
 		    FieldNum = CheckField(MasterBlaster, &FieldAlias);
@@ -2772,27 +2782,44 @@ static void cmd_mb(int dev_id, int argc, char **argv){
 			}
 			printf("mb>");
 			continue;
-      		    } else if ((!strncmp(&FieldAlias, MasterBlasterMenu[EN].Alias, 1)) && TestEnabled) {
+		    } else if ((!strncmp(&FieldAlias, MasterBlasterMenu[EN].Alias, 1)) && TestEnabled) {
 		        printf (" Test mode is in progress. Press 's' to stop the test\n");
-         		printf ("mb>");
-         		continue;
-      		    }
+			printf ("mb>");
+			continue;
+		    }
 	        }
-	    	else if (i == newfd) {
-                    iRet = read(i, buf, sizeof(buf));
+		else if (i == newfd) {
+		    bytesRead += read(i, buf+bytesRead, sizeof(buf)-bytesRead);
+		    if(buf[0]!= 0x2) {
+		       PRINTD("OUT OF SYNC\n");
+		       iRet = bytesRead;
+		       bytesRead = 0;
+		       continue;
+		    }
+		    if(bytesRead < (buf[3] | (buf[4] << 8)) && bytesRead < sizeof(buf)) {
+		       PRINTD("read %d bytes, reading more\n", bytesRead);
+		       continue;
+		    }
+		    else {
+		       iRet = bytesRead;
+		       bytesRead = 0;
+                    }
+
                     iDataSize = iRet - 5;
-//		    printf("first:%x,nbyte:%d, packet:%d, pattern:%x\n",buf[0], iRet, (uint16_t)(buf[3] | (buf[4] << 8)), buf[5]);
+		    PRINTD("b[0]=%2x\tb[1]=%2x\tb[2]=%2x\tb[3]=%2x\tb[4]=%2x\n", buf[0],buf[1],buf[2],buf[3],buf[4]);
+		    PRINTD("first:%x,nbyte:%d, packet:%d, pattern:%x\n",buf[0], iRet, (uint16_t)(buf[3] | (buf[4] << 8)), buf[5]);
                     if (buf[0] == 0x2) {        // ACL data
                             m_BerTotalBits = m_BerTotalBits + iDataSize * 8;
                             for(j=0,l=0;j<iDataSize;j++,l++) {
                                 if (l == m_pPatternlength) l = 0;
                                 for(k=0;k<8;k++){
-                                    if((m_pattern[l]&(1<<k)) == (buf[8+j]&(1<<k)))
+                                    if((m_pattern[l]&(1<<k)) == (buf[5+j]&(1<<k)))
                                     m_BerGoodBits++;
                                 }
+				PRINTD("byte#:%d, byet:%x, pattern:%x\n", l, buf[5+j],m_pattern[l] );
                             }
                     }
-	    	}
+		}
 	    }
 	}
    }
@@ -4786,11 +4813,11 @@ static void cmd_btagent(int dev_id, int argc, char **argv)
     uint16_t m_pPatternlength;
     int port = BT_PORT;
     struct sigaction sa;
-    unsigned char buf[1024];
+    unsigned char buf[HCI_MAX_ACL_SIZE + 3];
     struct hci_filter flt;
     struct hci_dev_info di;
     struct timeval timeout;
-
+    int bytesRead=0;
 /* master file descriptor list */
     fd_set master;
     fd_set read_fds;
@@ -5002,26 +5029,43 @@ static void cmd_btagent(int dev_id, int argc, char **argv)
                         }
 			    
 			if (rx_enable == 1) {
-			    if ((buf[4] == 0x03) && (buf[5] == 0x0c)) 
+			    if ((buf[4] == 0x03) && (buf[5] == 0x0c))
 				rx_enable = 0;
 			}    
 			write(dd, &buf[3], nbytes - 3);
 		    }
 		}
 		else if (i == dd) {
-                    nbytes = read(dd, &buf[3], sizeof(buf) - 3);
+		    bytesRead += read(i, &buf[3+bytesRead], sizeof(buf) - 3 - bytesRead);
+		    if(buf[3]!= 0x2) {
+		       PRINTD("btagent: OUT OF SYNC\n");
+		       iRet = bytesRead;
+		       bytesRead = 0;
+		       continue;
+		    }
+		    if(bytesRead < (buf[6] | (buf[7] << 8)) && bytesRead < sizeof(buf) -3) { 
+		       PRINTD("btagent: read %d bytes, reading more\n", bytesRead);
+		       continue;
+		    }
+		    else {
+		       nbytes = bytesRead;
+		       bytesRead = 0;
+                    }
+
 		    iDataSize = nbytes - 5;
-//		    printf("nbyte:%d, packet:%d, pattern:%x\n",nbytes, (uint16_t)(buf[6] | (buf[7] << 8)), buf[8]);
+		    PRINTD("btagent: nbyte:%d, packet:%d, pattern:%x\n",nbytes, (uint16_t)(buf[6] | (buf[7] << 8)), buf[8]);
 		    if (buf[3] == 0x2) {	// ACL data
-		    	if (rx_enable) {
+			if (rx_enable) {
 			    m_BerTotalBits = m_BerTotalBits + iDataSize * 8;
-  			    for(j=0,l=0;j<iDataSize;j++,l++) {
+			    for(j=0,l=0;j<iDataSize;j++,l++) {
 				if (l == m_pPatternlength) l = 0;
-  				for(k=0;k<8;k++){
+				for(k=0;k<8;k++){
 				    if((m_pattern[l]&(1<<k)) == (buf[8+j]&(1<<k)))
 				    m_BerGoodBits++;
+
 				}
-  			    }
+				PRINTD("byte#:%d, byet:%x, pattern:%x\n", l, buf[8+j],m_pattern[l] );
+			    }
 			}
 		    }
 		    else {
@@ -5030,11 +5074,11 @@ static void cmd_btagent(int dev_id, int argc, char **argv)
 			    m_BerTotalBits = 0;
 			    m_BerGoodBits = 0;
 			}
-                    	buf[2] = 0;
-                    	buf[1] = (uint16_t)nbytes;
-                    	buf[0] = 3;
-		    	if (newfd > 0) {
-                    	    sock_send(newfd, buf, nbytes+3);
+			buf[2] = 0;
+			buf[1] = (uint16_t)nbytes;
+			buf[0] = 3;
+			if (newfd > 0) {
+			    sock_send(newfd, buf, nbytes+3);
 			    usleep(2000);
 			}
 		    }
@@ -5131,7 +5175,7 @@ int main(int argc, char *argv[])
 	int opt, i, dev_id = -1;
 	bdaddr_t ba;
 
-	while ((opt=getopt_long(argc, argv, "+i:h", main_options, NULL)) != -1) {
+	while ((opt=getopt_long(argc, argv, "+i:hz", main_options, NULL)) != -1) {
 		switch (opt) {
 		case 'i':
 			dev_id = hci_devid(optarg);
@@ -5141,11 +5185,24 @@ int main(int argc, char *argv[])
 			}
 			break;
 
+		case 'z':
+			print_debug = TRUE;
+			break;
+
 		case 'h':
 		default:
 			usage();
 			exit(0);
 		}
+	}
+
+#define DEBUG_FILE_NAME "/tmp/btconfig_debug.log"
+	debug_log_filep = fopen(DEBUG_FILE_NAME,"r");
+	if(debug_log_filep)
+	{
+		fclose(debug_log_filep);
+		debug_log_filep=fopen(DEBUG_FILE_NAME,"w+");
+		PRINTD("<<<<START>>>>>\n");
 	}
 
 	argc -= optind;
@@ -5168,6 +5225,9 @@ int main(int argc, char *argv[])
 		command[i].func(dev_id, argc, argv);
 		break;
 	}
+
+	if(debug_log_filep)
+		fclose(debug_log_filep);
 	return 0;
 }
 
@@ -5313,7 +5373,7 @@ void PrintMasterBlasterMenu(tBRM_Control_packet *MasterBlaster)
 	{
 		if (MasterBlaster->testCtrl.RxFreq > MB_MAX_FREQUENCY_LE)
 			MasterBlaster->testCtrl.RxFreq = MB_MAX_FREQUENCY_LE;
-		printf("RxFreq:     %d\n", MasterBlaster->testCtrl.RxFreq); 
+		printf("RxFreq:     %d\n", MasterBlaster->testCtrl.RxFreq);
 	}
 	// LE Tx mode
 	if (MasterBlaster->LETxMode == ENABLE)
@@ -5368,7 +5428,7 @@ void PrintMasterBlasterMenu(tBRM_Control_packet *MasterBlaster)
 			printf ("DataLen:    %d\n", MasterBlaster->testCtrl.DataLen);
 		}
 		if (ContTxTypeOption[MasterBlaster->ContTxType].Value != CW_Single_Tone) {//for single tone, no bdaddr
-			ba2str((const bdaddr_t *)MasterBlaster->bdaddr, BdAddr); 
+			ba2str((const bdaddr_t *)MasterBlaster->bdaddr, BdAddr);
 			printf ("BdAddr:     0x%s\n\n",BdAddr);
 		}
 	}
