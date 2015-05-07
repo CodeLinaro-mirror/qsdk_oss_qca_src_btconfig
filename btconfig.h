@@ -28,7 +28,7 @@
 #ifndef _BTCONFIG_H_
 #define _BTCONFIG_H_
 
-#define VERSION		"1.05"
+#define VERSION		"1.06"
 #define PS_ASIC_FILENAME  "/etc/firmware/ar3k/1020200/PS_ASIC.pst"
 #define PS_FPGA_FILENAME  "/etc/firmware/ar3k/1020200/PS_FPGA.pst"
 #define TESTPATCH_FILENAME  "/etc/firmware/ar3k/1020200/Testpatch.txt"
