@@ -2371,6 +2371,7 @@ static void cmd_mb(int dev_id, int argc, char **argv){
     struct hci_dev_info di;
     struct timeval timeout;
     int bytesRead=0;
+    int err;
 
 	if(argc > 1) {
 		printf("\n%s\n",mb_help);	
@@ -2557,7 +2558,7 @@ static void cmd_mb(int dev_id, int argc, char **argv){
 				continue;
 			}
 
-			need_raw = !hci_test_bit(HCI_RAW, &di.flags);
+			need_raw = 0; //!hci_test_bit(HCI_RAW, &di.flags);
 
                         memset(&buf,0,HCI_MAX_EVENT_SIZE);
                         buf[0] = eBRM_TestMode_Rx;
@@ -2595,8 +2596,8 @@ static void cmd_mb(int dev_id, int argc, char **argv){
                             }
 
                             if (need_raw) {
-                                if (ioctl(dd, HCISETRAW, 1) < 0) {
-                                    printf("Can't set raw mode on hci\n");
+                                if ((err = ioctl(dd, HCISETRAW, 1) < 0)) {
+                                    printf("Can't set raw mode on hci %d\n",err);
                                     printf("mb>");
 				    continue;
                             	}
@@ -4839,6 +4840,8 @@ static void cmd_btagent(int dev_id, int argc, char **argv)
     int yes = 1;
 
     int addrlen;
+
+    int err;
                 
     if (argc > 1) 
 	port = atoi(argv[1]);
@@ -4863,7 +4866,7 @@ static void cmd_btagent(int dev_id, int argc, char **argv)
         return;
     }
 
-        need_raw = !hci_test_bit(HCI_RAW, &di.flags);
+        need_raw = 0; //!hci_test_bit(HCI_RAW, &di.flags);
 
         hci_filter_clear(&flt);
         hci_filter_all_ptypes(&flt);
@@ -4876,8 +4879,8 @@ static void cmd_btagent(int dev_id, int argc, char **argv)
         }
 
         if (need_raw) {
-                if (ioctl(dd, HCISETRAW, 1) < 0) {
-                        perror("Can't set raw mode on hci\n");
+                if ((err = ioctl(dd, HCISETRAW, 1) < 0)) {
+                        printf("Can't set raw mode on hci %d\n",err);
                         hci_close_dev(dd);
                         return;
                 }
